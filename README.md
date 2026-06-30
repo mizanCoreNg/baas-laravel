@@ -103,9 +103,42 @@ balance and withdrawal call you make.
   but the cash all lands in one float. **You** are responsible for tracking
   per-customer balances on your side. An inbound credit that can't be attributed
   to a known customer is **rejected** (we won't silently keep unattributed money).
-- **VA_HELD / MANAGED** — Each customer / virtual account **keeps its own
-  balance** (`balance_kobo`), fully segregated. No sweeping; each NUBAN holds its
-  own funds.
+- **VA_HELD / MANAGED** — A **reserved** virtual account (standard or corporate)
+  **keeps its own balance** (`balance_kobo`), fully segregated on its own ledger
+  account. No sweeping for those. **Important:** `va_held` does **not** mean
+  *every* virtual account holds its own balance — it segregates only the
+  reserved (standard/corporate) VAs. A **one-time** VA **always sweeps** to your
+  settlement pool, even on a `va_held` partner (see "Virtual account types" below).
+
+### Virtual account types
+
+A virtual account (VA) is a bank account number you hand out to collect money.
+There are three kinds, and the kind decides KYC, whether it expires, what amount
+it accepts, and — crucially — **where the money lands**:
+
+- **`standard`** — an individual's account. Requires **BVN or NIN**.
+  Permanent / **reserved** (assigned to one person). Accepts **any amount**.
+- **`corporate`** — a company's account. Requires an **RC number + a director's
+  BVN**. Permanent / **reserved**. Accepts **any amount**.
+- **`one_time`** — a disposable, **no-KYC** account number (you just supply a
+  name) for collecting a **single** payment. Typically **exact-amount** (it only
+  accepts the amount you asked for) and it can **expire** (`expires_at`). Think of
+  the checkout line "Pay N5,000 to account 90xxxxxxxx" — Amaka pays once, the
+  money lands in **your settlement pool**, and that number is done (after the
+  payment or once it expires). A one-time VA has **no ledger account of its own**,
+  so it can never hold a balance.
+
+#### Where an inbound credit lands (routing matrix)
+
+| VA type | `pooled` mode | `va_held` mode |
+|---|---|---|
+| `standard` / `corporate` (reserved) | → your settlement pool | → **its own VA balance** (segregated) |
+| `one_time` | → your settlement pool | → your settlement pool (**always**) |
+
+So a reserved VA on a `va_held` partner is the **only** combination where the VA
+holds its own balance. Everything else sweeps to your settlement float — which is
+why an unattributable pooled credit (one we can't map to a known customer) is
+**rejected**.
 
 ### The bucket picture
 
@@ -170,8 +203,8 @@ These show **who talks to whom** at each step. Participants: **Your App**
 
 ```mermaid
 sequenceDiagram
-    participant Cust as Customer (Amaka)
-    participant App as Your App (PayLite)
+    participant Cust as Customer Amaka
+    participant App as Your App PayLite
     participant MC as MizanCore API
 
     Cust->>App: Signs up, provides BVN/NIN + details
@@ -189,15 +222,15 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant Payer as Sender (any bank)
-    participant NIBSS as NIBSS/Bank
+    participant Payer as Sender any bank
+    participant NIBSS as NIBSS Bank
     participant MC as MizanCore API
-    participant App as Your App (PayLite)
+    participant App as Your App PayLite
 
     Payer->>NIBSS: Transfer N5,000 to Amaka's NUBAN
     NIBSS->>MC: NIP inward credit
     MC->>MC: Attribute to Amaka (reject if unattributed in POOLED)
-    MC->>MC: Credit settlement pool / VA balance
+    MC->>MC: Credit settlement pool or VA balance
     MC->>App: POST webhook baas.nip_inward.received (signed, kobo)
     App->>App: Verify signature, credit Amaka in your books
     App-->>MC: 200 OK
@@ -207,7 +240,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant App as Your App (PayLite)
+    participant App as Your App PayLite
     participant MC as MizanCore API
 
     Note over App,MC: A customer's balance = balance_kobo on their managed account
@@ -220,13 +253,13 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant App as Your App (PayLite)
+    participant App as Your App PayLite
     participant MC as MizanCore API
-    participant NIBSS as NIBSS/Bank
+    participant NIBSS as NIBSS Bank
 
     App->>MC: POST withdrawal (amount, destination_account, bank, narration)
-    Note over App,MC: POOLED debits settlement pool; VA_HELD adds source_account
-    MC->>MC: Debit pool / source VA
+    Note over App,MC: POOLED debits settlement pool. VA_HELD adds source_account
+    MC->>MC: Debit pool or source VA
     MC->>NIBSS: NIP outward transfer
     NIBSS-->>MC: Accepted / settled
     MC-->>App: withdrawal accepted (ref)
@@ -551,4 +584,5 @@ try {
 - **A customer's balance** = `balance_kobo` on their managed account.
 - **`GET /baas/balance`** = your settlement float, not a customer.
 - **POOLED**: you track per-customer balances; unattributed credits are rejected.
-- **VA_HELD / MANAGED**: each account holds its own `balance_kobo`.
+- **VA_HELD / MANAGED**: each **reserved** (standard/corporate) VA holds its own
+  `balance_kobo`; **one-time VAs always sweep** to your settlement pool.
